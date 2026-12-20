@@ -20,7 +20,11 @@ Si prefieres indicar la ubicación exacta desde una terminal con Node.js 24 o po
 
 ## Clasificación
 
-Se procesa cada chart `dance-single` con las filas jugables guardadas por Etterna en `steps.SERIALIZEDNOTEDATA` (máscara de columnas y tiempo en segundos). Cada cabeza de nota cuenta como una pulsación. Las duraciones y liberaciones de LN no intervienen. Mixed procesa el resultado como RC a 1.0x con OD9. Las diferencias con el overlay de un archivo original pueden deberse al tratamiento de las LN, al timing de la caché o al redondeo a milisegundos.
+El escáner conserva la ChartKey de Etterna para cada chart 4K a 1.0x. Busca el archivo con STEPFILENAME y el directorio de la canción en la instalación, la raíz de la caché y ETTERNA_ROOT. Si falta el nombre, acepta un único archivo compatible en esa carpeta. Usa el conversor [SM/SSC de MMA](mma/parser/smSscToOsuConverter.js) con [simfile-parser](mma/parser/vendor/simfile-parser/NOTICE.md) y acepta osu!mania 4K directamente. Las LN se procesan con los finales que calcula MMA, incluida su regla de recorte antes de otra pulsación. Vibro conserva su DP numérico.
+
+Antes de evaluar el original, comprueba las columnas de cada fila y cada acorde contra SERIALIZEDNOTEDATA. Si el archivo falta, supera 16 MiB, falla la conversión, difiere el patrón o el original no produce un DP válido, usa las pulsaciones de Etterna como respaldo. Este modo pierde las duraciones de LN. La consola resume cuántos originales y respaldos se exportaron. En SQLite, `origin` indica sm, ssc, osu o cache. La columna `trace` guarda el algoritmo, la proporción de LN, los valores de la mezcla cuando corresponden y el motivo de respaldo.
+
+La versión de MinaCalc de Companella se elige en [config.json](config.json). Para igualar el overlay usa su ajuste **Companella Etterna Version**. El valor inicial es 0.75.0. Se admiten 0.74.0 y 0.72.3. El primer escaneo de esta versión y cada cambio de ese ajuste recalculan los ratings automáticamente. Los siguientes reutilizan los resultados si coinciden los datos de Etterna, la dificultad y el contenido del original. No hace falta borrar los archivos de datos. El encabezado TSV v1 se mantiene por compatibilidad con Rebirth.
 
 Las carpetas y las insignias siguen la parte entera del DP numérico de Mixed. Esta convención difiere del redondeo al Dan más cercano que puede mostrar MMA. Los cinco niveles de insignia dividen cada intervalo en tramos de 0.20 DP, desde doble menos hasta doble más.
 
@@ -35,11 +39,11 @@ Las carpetas y las insignias siguen la parte entera del DP numérico de Mixed. E
 | 13.00–20.99 | Gamma, Delta, Epsilon, Zeta, Eta, Theta, Iota y Kappa, en intervalos de un punto |
 | Sin DP válido | Unrated |
 
-Se conserva cada aparición en su pack original. Dos copias con la misma clave y las mismas notas comparten cálculo. Una clave con datos contradictorios queda sin clasificar. La insignia existe para niveles del 1 al 20. Los charts con DP fuera de ese rango conservan el valor numérico. Si no hay índice o el chart no está calculado, se mantiene la distribución original del panel.
+Se conserva cada aparición en su pack original. Dos copias con la misma clave y los mismos datos de entrada comparten cálculo. Una clave con datos contradictorios queda sin clasificar. La insignia existe para niveles del 1 al 20. Los charts con DP fuera de ese rango conservan el valor numérico. Si no hay índice o el chart no está calculado, se mantiene la distribución original del panel.
 
 ## Componentes
 
-- [ManiaMapAnalyser 3.0.3](https://github.com/LeoBlackMT/osumania_map_analyser/tree/cd8b1813caf44d69742c322ff52b3a33732c7288), de Leo_Black. Se incluyen los módulos requeridos por Mixed y sus dependencias. La carga de Companella usa el runtime WebAssembly incluido, descomprimido en memoria. El registro de MinaCalc se limita a 0.72.3 para la corrección de mapas largos y 0.74.0 para Companella. No se ejecutan el overlay ni su telemetría.
+- [ManiaMapAnalyser 3.0.3](https://github.com/LeoBlackMT/osumania_map_analyser/tree/cd8b1813caf44d69742c322ff52b3a33732c7288), de Leo_Black. Se incluyen los módulos requeridos por Mixed y sus dependencias. La carga de Companella usa el runtime WebAssembly incluido, descomprimido en memoria. La corrección de mapas largos usa MinaCalc 0.72.3. No se ejecutan el overlay ni su telemetría.
 - El motor incluye componentes de [Etterna](https://github.com/etternagame/etterna), [Companella](https://github.com/Leinadix/companella), [ONNX Runtime](https://github.com/microsoft/onnxruntime), [Interlude](https://github.com/YAVSRG/YAVSRG), [Sunny Rework](https://github.com/sunnyxxy/Star-Rating-Rebirth), [Daniel](https://github.com/TheBagelOfMan/Daniel) y [XDC1](https://github.com/TheBagelOfMan/xdc1). Los módulos internos de Mixed no añaden otros modos a la rueda.
 - Las 100 insignias de [mania-hub](https://github.com/aleju03/mania-hub) provienen de [Ethan](https://github.com/JoseMGS3/Ethan/tree/0cc145230a614ba83f0dd6e0d374d34a1f4bfa28/src/nomenclatures/images). Se empaquetaron en una hoja de 10 × 10 celdas PNG. Consulta los [avisos de licencia](licenses/).
 - La descarga opcional de Node.js usa el [binario oficial y la suma de verificación de v24.24.0](https://nodejs.org/en/blog/release/v24.24.0). Si falla, instala Node.js 24 o posterior y abre el escáner de nuevo.

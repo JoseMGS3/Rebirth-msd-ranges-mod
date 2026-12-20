@@ -1,3 +1,4 @@
+import createMinaCalc750 from "./minaclac-75.0.js";
 import createMinaCalc740 from "./minaclac-74.0.js";
 import createMinaCalc723 from "./minaclac-72.3.js";
 import { ETTERNA_VERSION_KEYS, SUPPORTED_KEYS } from "../constants.js";
@@ -14,6 +15,7 @@ export const NON_4K_ETTERNA_FALLBACK_VERSION = "0.74.0";
 const LOADER_BY_VERSION = Object.freeze({
     "0.72.3": createMinaCalc723,
     "0.74.0": createMinaCalc740,
+    "0.75.0": createMinaCalc750,
 });
 
 const ETTERNA_VERSION_REGISTRY = Object.freeze(Object.fromEntries(

@@ -1,3 +1,9 @@
+import { originalChart } from './sources.mjs';
+import { OsuFileParser } from './mma/parser/osuFileParser.js';
+import config from './config.json' with { type: 'json' };
+
+export const version = config.companellaEtternaVersion;
+if (!['0.72.3', '0.74.0', '0.75.0'].includes(version)) throw Error('Versión de Companella incompatible en config.json');
 // The cache contains Etterna NoteInfo rows, not the original SM/SSC text.
 // Reading these avoids matching by name/difficulty and preserves chart timing.
 import { runMixedEstimatorFromText, applyCompanellaToMixedResult } from './mma/estimator/mixedEstimator.js';
@@ -56,34 +62,62 @@ export function asRC(bytes) {
 }
 
 export async function mixedRC(bytes) {
-    const { text, durationS } = asRC(bytes);
+    return evaluate(asRC(bytes).text);
+}
+
+export async function evaluate(text, trace = {}, etternaVersion = version) {
+    const parser = new OsuFileParser(text);
+    parser.process();
+    const { noteStarts, columnCount, lnRatio } = parser.getParsedData();
+    const durationS = (noteStarts.at(-1) - noteStarts[0]) / 1000;
+    if (columnCount !== 4 || !(durationS > 0)) throw Error('Chart inválido');
+    trace.lnRatio = lnRatio;
     const options = { speedRate: 1, withGraph: false };
     // Match MMA's long-map correction and the separate MinaCalc version
-    // used by its Companella route. Hold heads are already single taps.
+    // used by its Companella route.
     if (durationS > 300) {
         const ett = await analyzeEtternaFromText(text, { musicRate: 1, etternaVersion: '0.72.3' });
         options.marathonCorrection = { durationS, ettValues: ett.values };
     }
-    const sunny = runSunnyEstimatorFromText(text, options);
-    let result = runMixedEstimatorFromText(text, { ...options, precomputedSunnyResult: sunny });
+    const sunny = runSunnyEstimatorFromText(text, options, parser);
+    let result = runMixedEstimatorFromText(text, { ...options, precomputedSunnyResult: sunny }, parser);
     if (result.mixedCompanellaPlan) {
-        const ett = await analyzeEtternaFromText(text, { musicRate: 1, etternaVersion: '0.74.0' });
+        const ett = await analyzeEtternaFromText(text, { musicRate: 1, etternaVersion });
         const comp = await classifyCompanellaDifficulty({
             msdValues: ett.values,
-            interludeStar: await calculateInterludeStar(text, 1),
+            interludeStar: await calculateInterludeStar(parser, 1),
             sunnyStar: Number(sunny.star),
         });
+        trace.azusa = result.mixedCompanellaPlan.rcNumeric;
+        trace.companella = comp.numericDifficulty;
         result = applyCompanellaToMixedResult(result, comp);
     }
     // Store hundredths so that 1.99 and 2.00 cannot share a bucket.
+    trace.algorithm = result.companellaCapsule || result.actualEstimatorAlgorithm;
     const dp = result.numericDifficulty;
     if (!Number.isFinite(dp)) throw Error('Mixed no devolvió DP numérico');
     return Math.round(dp * 100);
 }
 
+export async function rate({ notes, source }) {
+    const trace = {};
+    if (source) {
+        try {
+            const text = originalChart(source, notes);
+            const dp = await evaluate(text, trace);
+            return { dp, origin: source.format, trace };
+        } catch (err) {
+            trace.fallback = String(err.message).slice(0, 160);
+        }
+    } else trace.fallback = 'Original no disponible';
+    const backup = { fallback: trace.fallback };
+    const dp = await evaluate(asRC(notes).text, backup);
+    return { dp, origin: 'cache', trace: backup };
+}
+
 if (parentPort) {
-    parentPort.on('message', async bytes => {
-        try { parentPort.postMessage({ dp: await mixedRC(bytes) }); }
+    parentPort.on('message', async job => {
+        try { parentPort.postMessage(await rate(job)); }
         catch (error) { parentPort.postMessage({ error: String(error.message).slice(0, 300) }); }
     });
 }

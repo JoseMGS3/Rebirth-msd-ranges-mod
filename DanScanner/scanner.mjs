@@ -8,7 +8,10 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 
-const revision = 'mma-cd8b181-rc-1x-v1';
+import { sourceReader } from './sources.mjs';
+import { version } from './mixed-rc.mjs';
+
+const revision = 'mma-cd8b181-original-1x-v2-' + version;
 const dataDir = join(import.meta.dirname, 'data');
 const condition = "lower(replace(STEPSTYPE,'_','-')) IN ('dance-single','stepstype-dance-single')";
 const keyPattern = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -55,8 +58,11 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
               chartkey TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, revision TEXT NOT NULL,
               dp100 INTEGER, error TEXT, updated INTEGER NOT NULL);
             CREATE TEMP TABLE library(chartkey TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, conflict INTEGER DEFAULT 0);`);
+        const fields = db.prepare('PRAGMA table_info(ratings)').all().map(c => c.name);
+        if (!fields.includes('origin')) db.exec('ALTER TABLE ratings ADD COLUMN origin TEXT');
+        if (!fields.includes('trace')) db.exec('ALTER TABLE ratings ADD COLUMN trace TEXT');
         const previous = db.prepare('SELECT dp100 FROM ratings WHERE chartkey=? AND fingerprint=? AND revision=? AND dp100 IS NOT NULL');
-        const save = db.prepare('INSERT OR REPLACE INTO ratings VALUES(?, ?, ?, ?, ?, unixepoch())');
+        const save = db.prepare('INSERT OR REPLACE INTO ratings(chartkey,fingerprint,revision,dp100,error,updated,origin,trace) VALUES(?, ?, ?, ?, ?, unixepoch(), ?, ?)');
         const mark = db.prepare('INSERT INTO library(chartkey,fingerprint) VALUES(?,?)');
         const collision = db.prepare('UPDATE library SET conflict=1 WHERE chartkey=?');
         const seen = new Map();
@@ -79,16 +85,27 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
         timer = setInterval(progress, 500);
         // A bounded batch keeps large collections out of memory. Each commit
         // is a checkpoint. The public index is replaced only after a full pass.
-        const read = src.prepare('SELECT CHARTKEY AS ck, SERIALIZEDNOTEDATA AS notes FROM steps WHERE rowid=?');
+        const songCols = src.prepare('PRAGMA table_info(songs)').all().map(c => c.name.toUpperCase());
+        const linked = cols.includes('SONGID') && songCols.includes('DIR') && songCols.includes('ID');
+        const read = src.prepare(`SELECT s.CHARTKEY AS ck, s.SERIALIZEDNOTEDATA AS notes,
+            ${linked ? 'g.DIR' : 'NULL'} AS dir,
+            ${cols.includes('STEPFILENAME') ? 's.STEPFILENAME' : 'NULL'} AS file,
+            ${cols.includes('DIFFICULTY') ? 's.DIFFICULTY' : 'NULL'} AS level
+            FROM steps s ${linked ? 'LEFT JOIN songs g ON g.ID=s.SONGID' : ''} WHERE s.rowid=?`);
+        const readSource = sourceReader(cachePath);
         for (;;) {
             db.exec('BEGIN IMMEDIATE');
             const jobs = [];
             const ids = packs[packIndex].ids;
             const end = Math.min(rowIndex + 48, ids.length);
             while (rowIndex < end) {
-                const { ck, notes } = read.get(ids[rowIndex++]);
+                const row = read.get(ids[rowIndex++]);
+                const { ck, notes } = row;
                 if (!ck || !keyPattern.test(ck)) { failed++; badKeys++; done++; continue; }
-                const fp = createHash('sha256').update(notes ?? '').digest('hex');
+                const source = readSource(row);
+                const hash = createHash('sha256').update(notes ?? '');
+                if (source) hash.update(JSON.stringify([source.format, source.difficulty, source.text]));
+                const fp = hash.digest('hex');
                 if (seen.has(ck)) {
                     if (seen.get(ck) !== fp) { collision.run(ck); failed++; }
                     else duplicates++;
@@ -98,21 +115,21 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
                 seen.set(ck, fp);
                 mark.run(ck, fp);
                 if (previous.get(ck, fp, revision)) { reused++; done++; continue; }
-                jobs.push({ ck, fp, notes });
+                jobs.push({ ck, fp, notes, source });
             }
             let cursor = 0;
             while (workers.length < Math.min(jobs.length, threads)) workers.push(runtime());
             async function consume(worker) {
                 while (!stop && cursor < jobs.length) {
-                    const { ck, fp, notes } = jobs[cursor++];
+                    const { ck, fp, notes, source } = jobs[cursor++];
                     const response = once(worker, 'message');
-                    worker.postMessage(notes);
-                    const [{ dp, error }] = await response;
+                    worker.postMessage({ notes, source });
+                    const [{ dp, error, origin, trace }] = await response;
                     if (error) {
                         if (messages.length < 3) messages.push(ck + ' · ' + error);
                         failed++;
                     } else calculated++;
-                    save.run(ck, fp, revision, dp ?? null, error ?? null);
+                    save.run(ck, fp, revision, dp ?? null, error ?? null, origin ?? null, JSON.stringify(trace ?? {}));
                     done++;
                     progress();
                 }
@@ -139,9 +156,11 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
             console.log('Pausa completada. Abre el escáner otra vez para continuar. Se mantiene el índice anterior.');
             return { stopped: true };
         }
-        const records = db.prepare(`SELECT chartkey, dp100 FROM ratings JOIN library USING(chartkey, fingerprint)
+        const records = db.prepare(`SELECT chartkey, dp100, origin FROM ratings JOIN library USING(chartkey, fingerprint)
           WHERE revision=? AND conflict=0 AND dp100 IS NOT NULL ORDER BY chartkey`).all(revision);
         if (!records.length) throw Error('Sin resultados válidos. Se conserva el índice anterior.');
+        const backups = records.filter(r => r.origin === 'cache').length;
+        console.log(`Originales: ${records.length - backups}. Respaldo de Etterna: ${backups}.`);
         const target = join(dest, 'mixed-rc.tsv');
         const lines = ['# Mixed RC 1x v1', ...records.map(r => r.chartkey + '\t' + r.dp100), ''];
         writeFileSync(target + '.tmp', lines.join('\n'));
@@ -159,7 +178,7 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
 }
 
 if (import.meta.main ?? (process.argv[1] && resolve(process.argv[1]) === import.meta.filename)) {
-    console.log('Rebirth  /  Dan Scanner     MMA Mixed · RC · 4K · 1.0x');
+    console.log('Rebirth  /  Dan Scanner     MMA Mixed · 4K · 1.0x · Companella ' + version);
     try {
         const file = await locateCache();
         console.log('Caché de Etterna (solo lectura): ' + file);
