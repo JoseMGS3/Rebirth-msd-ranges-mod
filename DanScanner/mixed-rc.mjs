@@ -103,7 +103,7 @@ export async function rate({ notes, source }) {
     const trace = {};
     if (source) {
         try {
-            const text = originalChart(source, notes);
+            const text = originalChart(source, notes, trace);
             const dp = await evaluate(text, trace);
             return { dp, origin: source.format, trace };
         } catch (err) {
@@ -111,6 +111,7 @@ export async function rate({ notes, source }) {
         }
     } else trace.fallback = 'Original no disponible';
     const backup = { fallback: trace.fallback };
+    if (trace.holdIssues) backup.holdIssues = trace.holdIssues;
     const dp = await evaluate(asRC(notes).text, backup);
     return { dp, origin: 'cache', trace: backup };
 }

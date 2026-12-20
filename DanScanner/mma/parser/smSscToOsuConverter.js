@@ -307,6 +307,7 @@ export function convertSmSscToOsuText({ text, format, difficulty = null } = {}) 
             keys,
             noteCount: objects.length,
             holdCount: holds.length,
+            holdIssues: chart.issues,
             bpmPoints: (chart.bpm || []).length,
         },
     };

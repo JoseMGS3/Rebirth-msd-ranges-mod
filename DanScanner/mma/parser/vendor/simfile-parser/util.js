@@ -100,7 +100,8 @@ export function reportError(msg, cause) {
         case "ignore":
             break;
         case "warn":
-            console.warn(msg, cause);
+            if (cause === undefined) console.warn(msg);
+            else console.warn(msg, cause);
             break;
         case "bail":
         default:

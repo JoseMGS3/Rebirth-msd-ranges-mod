@@ -156,11 +156,13 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
             console.log('Pausa completada. Abre el escáner otra vez para continuar. Se mantiene el índice anterior.');
             return { stopped: true };
         }
-        const records = db.prepare(`SELECT chartkey, dp100, origin FROM ratings JOIN library USING(chartkey, fingerprint)
+        const records = db.prepare(`SELECT chartkey, dp100, origin, trace FROM ratings JOIN library USING(chartkey, fingerprint)
           WHERE revision=? AND conflict=0 AND dp100 IS NOT NULL ORDER BY chartkey`).all(revision);
         if (!records.length) throw Error('Sin resultados válidos. Se conserva el índice anterior.');
         const backups = records.filter(r => r.origin === 'cache').length;
         console.log(`Originales: ${records.length - backups}. Respaldo de Etterna: ${backups}.`);
+        const warnings = records.filter(r => r.trace?.includes('"holdIssues"')).length;
+        if (warnings) console.log(`Charts con avisos de notas largas: ${warnings}. Detalles en ratings.trace de mixed-rc.sqlite.`);
         const target = join(dest, 'mixed-rc.tsv');
         const lines = ['# Mixed RC 1x v1', ...records.map(r => r.chartkey + '\t' + r.dp100), ''];
         writeFileSync(target + '.tmp', lines.join('\n'));

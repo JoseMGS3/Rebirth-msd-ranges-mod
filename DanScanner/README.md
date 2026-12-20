@@ -51,3 +51,7 @@ Se conserva cada aparición en su pack original. Dos copias con la misma clave y
 ## Pruebas y compilación
 
 Desde la raíz del tema, `node --test DanScanner/tests/scanner.test.mjs` usa una caché SQLite de prueba y ejecuta Mixed. Con Lua 5.3 o 5.4, `lua DanScanner/tests/ranges.lua` prueba las carpetas, la selección y la distribución con actores simulados. En Linux x86-64 con GCC y GNU binutils que admita i386pep, `sh DanScanner/launcher/build.sh` reconstruye el lanzador desde su código fuente.
+
+## Avisos de notas largas
+
+El escáner elimina comentarios de los bloques de notas antes de calcular el tiempo y la huella del archivo. Los números de compás en comentarios no generan notas. Al finalizar, la consola resume los charts con avisos registrados. En la columna `trace` de SQLite, `holdIssues` cuenta finales sin inicio (`orphanEnds`), inicios superpuestos (`overlappingStarts`) y notas sin cierre (`unclosed`). El campo `origin` indica si se usó el original o el respaldo. Los resultados reutilizados de versiones anteriores pueden carecer de este diagnóstico.

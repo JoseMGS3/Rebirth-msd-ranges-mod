@@ -6,6 +6,20 @@ const supported = /\.(sm|ssc|osu)$/i;
 const clean = s => String(s ?? '').replaceAll('\\', '/');
 const levels = ['Beginner', 'Easy', 'Medium', 'Hard', 'Challenge', 'Edit'];
 
+// Strip comments only inside note blocks, before hashing and counting rows.
+// Digits in comments otherwise become hold starts/ends and alter timing.
+export function cleanNoteBlocks(text) {
+    if (!text.includes('//') || /^\[HitObjects\]/mi.test(text)) return text;
+    let inside = false;
+    return text.replace(/[^\r\n]+/g, line => {
+        if (/^\s*#NOTES2?\s*:/i.test(line)) inside = true;
+        if (!inside) return line;
+        const row = line.split('//', 1)[0];
+        if (row.includes(';')) inside = false;
+        return row;
+    });
+}
+
 // Etterna's virtual /Songs/ paths are relative to the installation.
 export function sourceReader(cachePath) {
     const roots = [...new Set([process.env.ETTERNA_ROOT, resolve(dirname(cachePath), '..'),
@@ -37,7 +51,7 @@ export function sourceReader(cachePath) {
                 const text = readFileSync(p, 'utf8').replace(/^\uFEFF/, '');
                 const format = extname(p).slice(1).toLowerCase();
                 const difficulty = levels[row.level] ?? String(row.level ?? '');
-                return { text, format, difficulty };
+                return { text: format === 'osu' ? text : cleanNoteBlocks(text), format, difficulty };
             } catch { /* try another mount */ }
         }
         return null;
@@ -57,10 +71,12 @@ function masks(text) {
     return [...rows.values()];
 }
 
-export function originalChart(source, notes) {
+export function originalChart(source, notes, trace = {}) {
     const { text, format, difficulty } = source;
     const osu = format === 'osu' || /^\[HitObjects\]/mi.test(text);
     const result = osu ? { osuText: text } : convertSmSscToOsuText({ text, format, difficulty });
+    const issues = result.meta?.holdIssues;
+    if (issues && Object.values(issues).some(Boolean)) trace.holdIssues = issues;
     if (osu ? !/^Mode\s*:\s*3\s*$/mi.test(text) || !/^CircleSize\s*:\s*4(?:\.0+)?\s*$/mi.test(text)
         : result.meta.keys !== 4) throw Error('El original no es 4K');
     const rows = masks(result.osuText);

@@ -112,10 +112,11 @@ export function parseSsc(ssc) {
      * @param i current line
      * @param mode chart's gameplay mode, for reporting only
      * @param difficulty chart's difficulty category, for reporting only
-     * @returns array of parsed freeze note locations
+     * @returns parsed holds and per-chart diagnostics
      */
     function parseFreezes(lines, i, mode, difficulty) {
         const freezes = [];
+        const issues = { orphanEnds: 0, overlappingStarts: 0, unclosed: 0 };
         const open = {};
         let curOffset = new Fraction(0);
         let curMeasureFraction = new Fraction(1, getMeasureLength(lines, i) || 1);
@@ -138,7 +139,7 @@ export function parseSsc(ssc) {
             for (let d = 0; d < cleanedLine.length; ++d) {
                 if (cleanedLine[d] === "2" || cleanedLine[d] === "4") {
                     if (open[d]) {
-                        reportError(`${sc.title}, ${mode}, ${difficulty} -- error parsing freezes, found a new starting freeze before a previous one finished`);
+                        issues.overlappingStarts++;
                     }
                     else {
                         const startBeatFraction = curOffset;
@@ -151,7 +152,7 @@ export function parseSsc(ssc) {
                 else if (cleanedLine[d] === "3") {
                     const thisFreeze = open[d];
                     if (!thisFreeze) {
-                        reportError(`${sc.title}, ${mode}, ${difficulty} -- error parsing freezes, tried to close a freeze that never opened`);
+                        issues.orphanEnds++;
                     }
                     else {
                         const endBeatFraction = curOffset.add(new Fraction(1, 4));
@@ -163,7 +164,8 @@ export function parseSsc(ssc) {
             }
             curOffset = curOffset.add(curMeasureFraction);
         }
-        return freezes;
+        issues.unclosed = Object.values(open).filter(Boolean).length;
+        return { freezes, issues };
     }
     /**
      * Parse notes info for a chart
@@ -213,10 +215,11 @@ export function parseSsc(ssc) {
             }
             curOffset = curOffset.add(curMeasureFraction);
         }
-        const freezes = parseFreezes(lines, firstMeasureIndex, currentChart.mode, currentChart.difficulty);
+        const { freezes, issues } = parseFreezes(lines, firstMeasureIndex, currentChart.mode, currentChart.difficulty);
         currentChart.chart = {
             arrows,
             freezes,
+            issues,
             bpm: parseBpms(bpmString, numMeasuresSkipped),
             stops: parseStops(stopsString, numMeasuresSkipped),
         };

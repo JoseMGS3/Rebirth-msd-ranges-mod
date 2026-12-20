@@ -90,7 +90,7 @@ test('pack transitions reset only the pack bar, even with interleaved rows and d
     assert.match(frames.at(-1), /Reutilizados 2   Errores 1/);
 });
 
-import { originalChart } from '../sources.mjs';
+import { cleanNoteBlocks, originalChart } from '../sources.mjs';
 
 function originalFixture(format, long = true) {
     const rows = Array.from({length:64}, () => {
@@ -150,4 +150,23 @@ test('v1 migration, original file invalidation, fallback, recovery and provenanc
     writeFileSync(chart, originalFixture('sm'));
     assert.equal((await run()).calculated,1);
     assert.equal(row().origin,'sm');
+});
+
+test('SM and SSC ignore digits in comments and count real hold warnings per chart', t => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    for (const format of ['sm','ssc']) {
+        const text = originalFixture(format);
+        const source = { text, format, difficulty: 'Hard' };
+        const notes = fixture(16);
+        const expected = originalChart(source, notes);
+        const commented = text.replaceAll('2000\n0100','// measure 3; 24\n2000\n0100 // 334');
+        const trace = {};
+        assert.equal(originalChart({ ...source, text: cleanNoteBlocks(commented) }, notes, trace), expected);
+        assert.equal(trace.holdIssues, undefined);
+        const malformed = text.replaceAll('2000\n0100', '2000\n0103');
+        assert.equal(originalChart({ ...source, text: malformed }, notes, trace), expected);
+        assert.deepEqual(trace.holdIssues, { orphanEnds: 64, overlappingStarts: 0, unclosed: 0 });
+        assert.equal(cleanNoteBlocks('#TITLE:https://example.org/3;\n' + text), '#TITLE:https://example.org/3;\n' + text);
+    }
+    assert.equal(warn.mock.callCount(), 0);
 });
