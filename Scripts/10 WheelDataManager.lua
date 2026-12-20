@@ -1863,7 +1863,7 @@ local sortmodeImplementations = {
 
 -- Range folders contain one row per Steps, even for multiple charts of the
 -- same song in the same interval. Keep AllFilteredSongs song-based for search.
-local function buildMSDRanges(skill)
+local function buildChartRanges(skill)
     WHEELDATA:ResetSorts(skill)
     local folders = WHEELDATA.AllSongsByFolder
     local ranges = {}
@@ -1873,26 +1873,38 @@ local function buildMSDRanges(skill)
             table.insert(WHEELDATA.AllFilteredSongs, song)
         end
         for i, chart in ipairs(charts) do
-            local msd = chart:GetMSD(1, skill)
-            local lower = math.floor(msd)
+            local value, dp
+            if skill == "Dan" then
+                dp = DanRatings.get(chart)
+                value = dp or math.huge
+            else
+                value = chart:GetMSD(1, skill)
+            end
+            local lower
+            if skill == "Dan" then
+                lower = dp and math.max(0, math.floor(dp / 100)) or math.huge
+            else
+                lower = math.floor(value)
+            end
             local name = ranges[lower]
             if not name then
-                name = string.format("%02d.00 - %02d.99 MSD", lower, lower)
+                name = skill == "Dan" and DanRatings.folder(dp)
+                    or string.format("%02d.00 - %02d.99 MSD", lower, lower)
                 ranges[lower] = name
                 folders[name] = {}
                 table.insert(WHEELDATA.AllFolders, name)
             end
             table.insert(folders[name], {
-                song = song, rangeChart = chart, msd = msd, ordinal = i
+                song = song, rangeChart = chart, sortValue = value, dp = dp, ordinal = i
             })
         end
     end
     table.sort(WHEELDATA.AllFolders, function(a, b)
-        return folders[a][1].msd < folders[b][1].msd
+        return folders[a][1].sortValue < folders[b][1].sortValue
     end)
     for _, rows in pairs(folders) do
         table.sort(rows, function(a, b)
-            if a.msd ~= b.msd then return a.msd < b.msd end
+            if a.sortValue ~= b.sortValue then return a.sortValue < b.sortValue end
             local at, bt = a.song:GetDisplayMainTitle(), b.song:GetDisplayMainTitle()
             if at ~= bt then return at < bt end
             local ad, bd = a.song:GetSongDir(), b.song:GetSongDir()
@@ -1928,7 +1940,7 @@ end
 local function addRangeSort(name, skill)
     table.insert(sortmodes, name)
     table.insert(sortmodeImplementations, {
-        function() buildMSDRanges(skill) end,
+        function() buildChartRanges(skill) end,
         function(song)
             local _, name = WHEELDATA:FindRangeRow(song)
             return name
@@ -1941,6 +1953,7 @@ addRangeSort("MSD Ranges", 1)
 for i, skill in ipairs({"Stream", "Jumpstream", "Handstream", "Stamina", "JackSpeed", "Chordjack", "Technical"}) do
     addRangeSort(skill .. " MSD Ranges", i + 1)
 end
+addRangeSort("Dan Ranges", "Dan")
 
 -- get the value and string value of the current sort
 function WHEELDATA.GetCurrentSort(self)

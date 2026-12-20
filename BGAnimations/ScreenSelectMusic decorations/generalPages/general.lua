@@ -76,7 +76,9 @@ local ratios = {
     CDTitleRightGap = 5 / 1920, -- estimated right side gap for the cdtitle (restrict width)
     CDTitleLeftGap = 190 / 1920, -- left edge to approximate left edge
     -- CDTitle width is VerticalDividerX - CDTitleRightGap - CDTitleLeftGap
-    CDTitleUpperGap = 36 / 1080, -- top edge to approximate top edge
+    CDTitleUpperGap = 36 / 1080, -- default when no rating is available
+    RatedCDTitleUpperGap = 169 / 1080,
+    RatedSkillsetsUpperGap = 287 / 1080,
     CDTitleAllowedHeight = 100 / 1080, -- approximated allowed height, from top edge to bottom edge
 }
 
@@ -103,6 +105,8 @@ local actuals = {
     CDTitleRightGap = ratios.CDTitleRightGap * SCREEN_WIDTH,
     CDTitleLeftGap = ratios.CDTitleLeftGap * SCREEN_WIDTH,
     CDTitleUpperGap = ratios.CDTitleUpperGap * SCREEN_HEIGHT,
+    RatedCDTitleUpperGap = ratios.RatedCDTitleUpperGap * SCREEN_HEIGHT,
+    RatedSkillsetsUpperGap = ratios.RatedSkillsetsUpperGap * SCREEN_HEIGHT,
     CDTitleAllowedHeight = ratios.CDTitleAllowedHeight * SCREEN_HEIGHT,
 }
 
@@ -254,7 +258,13 @@ local function createTopSkillsetLines()
             }
         }
     end
-    local t = Def.ActorFrame {Name = "TopSkillsets"}
+    local t = Def.ActorFrame {
+        Name = "TopSkillsets",
+        SetCommand = function(self, params)
+            local dp = DanRatings.get(params and params.steps)
+            self:y(dp and actuals.RatedSkillsetsUpperGap - actuals.LeftTextUpperGap or 0)
+        end
+    }
     for i = 1, 3 do
         t[#t+1] = createSkillsetLine(i)
     end
@@ -666,22 +676,52 @@ t[#t+1] = Def.ActorFrame {
     }
 }
 
+-- The badge uses the original CDTitle slot beside the MSD and Wife percent.
+-- The charter button keeps its click and hover actions in its new position.
+local titleCenterX = (actuals.CDTitleLeftGap + actuals.VerticalDividerLeftGap - actuals.CDTitleRightGap) / 2
+local badgeSize = math.min(actuals.CDTitleAllowedHeight,
+    actuals.VerticalDividerLeftGap - actuals.CDTitleRightGap - actuals.CDTitleLeftGap)
+
+t[#t+1] = Def.Sprite {
+    Name = "DanBadge",
+    Texture = THEME:GetPathG("", "DanBadges"),
+    InitCommand = function(self)
+        self:pause()
+        self:xy(titleCenterX, actuals.CDTitleUpperGap + actuals.CDTitleAllowedHeight / 2)
+        self:zoomto(badgeSize, badgeSize)
+        self:visible(false)
+    end,
+    SetCommand = function(self, params)
+        local frame = DanRatings.frame(DanRatings.get(params and params.steps))
+        self:visible(frame ~= nil)
+        if frame then self:setstate(frame) end
+    end
+}
+
+t[#t+1] = LoadFont("Common Normal") .. {
+    Name = "DanPoints",
+    InitCommand = function(self)
+        self:xy(titleCenterX, actuals.CDTitleUpperGap + actuals.CDTitleAllowedHeight)
+        self:zoom(displayScoreInfoTextSize)
+        self:maxwidth((actuals.VerticalDividerLeftGap - actuals.CDTitleLeftGap - actuals.CDTitleRightGap) / displayScoreInfoTextSize)
+        registerActorToColorConfigElement(self, "main", "PrimaryText")
+        self:settext("")
+    end,
+    SetCommand = function(self, params)
+        local dp = DanRatings.get(params and params.steps)
+        self:settext(dp and string.format("%.2f DP", dp / 100) or "")
+    end
+}
+
 t[#t+1] = UIElements.SpriteButton(1, 1, nil) .. {
     Name = "CDTitle",
     InitCommand = function(self)
-        -- lets... avoid aligning this.
-        -- we want to try to avoid moving the cdtitle a lot
-        -- so find the center position of the measure coordinates
-        local leftEdge = actuals.CDTitleLeftGap
-        local rightEdge = actuals.VerticalDividerLeftGap - actuals.CDTitleRightGap
-        local bottomEdge = actuals.CDTitleUpperGap + actuals.CDTitleAllowedHeight
-        local topEdge = actuals.CDTitleUpperGap
-        local cX = (leftEdge + rightEdge) / 2
-        local cY = (bottomEdge + topEdge) / 2
-        self:xy(cX, cY)
+        self:xy(titleCenterX, actuals.CDTitleUpperGap + actuals.CDTitleAllowedHeight / 2)
     end,
     SetCommand = function(self, params)
         self:finishtweening()
+        local top = DanRatings.get(params.steps) and actuals.RatedCDTitleUpperGap or actuals.CDTitleUpperGap
+        self:y(top + actuals.CDTitleAllowedHeight / 2)
         self.song = params.song
         self.group = params.group
         if params.song then

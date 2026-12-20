@@ -1,0 +1,5 @@
+Scan.cmd text eol=crlf
+*.exe binary
+*.wasm binary
+*.gz binary
+*.onnx binary

@@ -527,7 +527,9 @@ local function songActorUpdater(songFrame, song, isCurrentItem, row)
     end
     songFrame.Title:settext(title)
     songFrame.SubTitle:settext(song:GetDisplaySubTitle())
-    songFrame.Artist:settext("~"..song:GetDisplayArtist())
+    local artist = "~"..song:GetDisplayArtist()
+    if row and row.dp then artist = string.format("%.2f DP   %s", row.dp / 100, artist) end
+    songFrame.Artist:settext(artist)
     songFrame.Grade:playcommand("SetGrade", {grade = grade})
     songFrame.Favorited:diffusealpha(#WHEELDATA:GetFavoritedCharts(song, charts) > 0 and 1 or 0)
     songFrame.Permamirror:diffusealpha(#WHEELDATA:GetPermaMirrorCharts(song, charts) > 0 and 1 or 0)
@@ -541,7 +543,7 @@ local function groupActorUpdater(groupFrame, packName, isCurrentItem)
     local clearstats = WHEELDATA:GetFolderClearStats(packName)
 
     groupFrame.Title:settext(packName)
-    groupFrame.GroupInfo:playcommand("SetInfo", {count = packCount, avg = packAverageDiff[WHEELDATA.RangeSkill or 1]})
+    groupFrame.GroupInfo:playcommand("SetInfo", {count = packCount, avg = packAverageDiff[WHEELDATA.RangeSkill or 1] or 0})
     groupFrame.ClearStats:playcommand("SetInfo", {stats = clearstats})
     groupFrame.ScoreStats:playcommand("SetInfo", {stats = clearstats, count = packCount})
     groupBannerSetter(groupFrame.Banner, packName, isCurrentItem)
@@ -1038,7 +1040,11 @@ local function groupActorBuilder()
             end,
             UpdateTextCommand = function(self)
                 self:visible(not WHEELDATA:inSortModeMenu())
-                self:settextf("%d %s (%s %5.2f)", self.count, WHEELDATA.RangeSkill and "Charts" or translations["NumberOfSongs"], translations["AverageMSDShort"], self.avg)
+                if WHEELDATA.RangeSkill == "Dan" then
+                    self:settextf("%d Charts", self.count)
+                else
+                    self:settextf("%d %s (%s %5.2f)", self.count, WHEELDATA.RangeSkill and "Charts" or translations["NumberOfSongs"], translations["AverageMSDShort"], self.avg)
+                end
             end,
             SetPositionCommand = function(self)
                 if getWheelPosition() then
@@ -1567,6 +1573,10 @@ t[#t+1] = Def.ActorFrame {
             end,
             SetCommand = function(self)
                 local files = WHEELDATA:GetFolderCount(openedGroup)
+                if WHEELDATA.RangeSkill == "Dan" then
+                    self:settextf("%d Charts", files)
+                    return
+                end
                 local avg = WHEELDATA:GetFolderAverageDifficulty(openedGroup)[WHEELDATA.RangeSkill or 1]
                 self:settextf("%d %s (%s: %5.2f)", files, WHEELDATA.RangeSkill and "Charts" or translations["NumberOfSongs"], translations["AverageMSDLong"], avg)
             end
