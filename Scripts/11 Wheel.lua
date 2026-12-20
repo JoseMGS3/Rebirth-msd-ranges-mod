@@ -77,7 +77,7 @@ Wheel.mt = {
         if enteringSong then return end
 
         -- update Gamestate current song
-        local currentItem = whee:getItem(whee.index)
+        local currentItem, row = whee:getItem(whee.index)
         if currentItem.GetDisplayMainTitle then
             -- currentItem is a SONG
             GAMESTATE:SetCurrentSong(currentItem)
@@ -152,7 +152,9 @@ Wheel.mt = {
             end
 
             -- only update steps if we want to
-            if not dontUpdateSteps then
+            if row then
+                GAMESTATE:SetCurrentSteps(PLAYER_1, row.rangeChart)
+            elseif not dontUpdateSteps then
                 -- setting diff stuff
                 local stepslist = WHEELDATA:GetChartsMatchingFilter(currentItem)
                 if #stepslist == 0 then
@@ -230,9 +232,30 @@ Wheel.mt = {
         whee.items = items
         whee.group = group
     end,
-    findSong = function(whee, chartkey, group) -- returns the group that opened while finding this song
+    findSong = function(whee, chartkey, group, source) -- returns the group that opened while finding this song
         -- if transitioning into a song dont let the wheel do anything
         if enteringSong then return end
+
+        if WHEELDATA.RangeSkill then
+            local song = source
+            if type(source) == "table" and source.rangeChart then song = source.song end
+            if not chartkey and not song then
+                song = GAMESTATE:GetPreferredSong()
+                local current = GAMESTATE:GetCurrentSteps()
+                if current then chartkey = current:GetChartKey() end
+            end
+            local row, folder, index = WHEELDATA:FindRangeRow(song, chartkey, group)
+            if not row and song and not source then
+                row, folder, index = WHEELDATA:FindRangeRow(song)
+            end
+            if not row then return nil end
+            local items = WHEELDATA:GetWheelItemsForOpenedFolder(folder)
+            WHEELDATA:SetWheelItems(items)
+            whee:setNewState(index, index, function() return WHEELDATA:GetWheelItems() end, items, folder)
+            GAMESTATE:SetCurrentSong(row.song)
+            GAMESTATE:SetCurrentSteps(PLAYER_1, row.rangeChart)
+            return folder
+        end
 
         local song = nil
         local steps = nil
@@ -333,7 +356,7 @@ Wheel.mt = {
         elseif params.song ~= nil then
             local charts = WHEELDATA:GetChartsMatchingFilter(params.song)
             if #charts > 0 then
-                local group = w:findSong(charts[1]:GetChartKey(), params.group)
+                local group = w:findSong(charts[1]:GetChartKey(), params.group, params.song)
                 if group ~= nil then
                     -- found the song, set up the group focus and send out the related messages for consistency
                     crossedGroupBorder = true
@@ -429,6 +452,7 @@ Wheel.mt = {
         if enteringSong then return end
 
         -- 0 is the sort mode menu
+        w.wasRangeSort = WHEELDATA.RangeSkill ~= nil
         WHEELDATA:SetCurrentSort(0)
         WHEELDATA:UpdateFilteredSonglist()
 
@@ -479,7 +503,10 @@ Wheel.mt = {
         w.settled = true
     end,
     getItem = function(whee, idx)
-        return whee.items[getIndexCircularly(whee.items, idx)]
+        local item = whee.items[getIndexCircularly(whee.items, idx)]
+        -- Keep native Song objects in engine calls and WheelSettled messages.
+        if type(item) == "table" and item.rangeChart then return item.song, item end
+        return item
         -- For some reason i have to +1 here
         -- (why am i not doing it anymore?)
     end,
@@ -512,7 +539,8 @@ Wheel.mt = {
             local frame = whee.frames[i]
             local offset = i - math.ceil(numFrames / 2) + whee.positionOffsetFromSelection
             whee.frameTransformer(frame, offset - 1, i, whee.count)
-            whee.frameUpdater(frame, whee:getItem(idx), offset, idx == whee.index)
+            local item, row = whee:getItem(idx)
+            whee.frameUpdater(frame, item, offset, idx == whee.index, row)
             idx = idx + direction
         end
 
@@ -1116,8 +1144,13 @@ function MusicWheel:new(params)
 
                     local oldck = nil
                     if w.stepsBeforeSortmode ~= nil then oldck = w.stepsBeforeSortmode:GetChartKey() end
+                    local newgroup
                     if oldck ~= nil then
-                        local newgroup = w:findSong(oldck, w.groupBeforeSortmode)
+                        local previous = w.groupBeforeSortmode
+                        if w.wasRangeSort or WHEELDATA.RangeSkill then previous = nil end
+                        newgroup = w:findSong(oldck, previous, w.songBeforeSortmode)
+                    end
+                    if newgroup then
                         w.group = newgroup
                         MESSAGEMAN:Broadcast("OpenedGroup", {
                             group = newgroup,

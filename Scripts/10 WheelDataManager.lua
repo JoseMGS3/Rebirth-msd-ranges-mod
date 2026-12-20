@@ -10,6 +10,7 @@ local firstTimeInit = false
 function WHEELDATA.Reset(self)
     -- 1 is the "enum value" for Group sort, it should stay that way
     -- you can find the indices from the sortmodes table in this file
+    self.RangeSkill = nil
     self.CurrentSort = 1
     self.LastSort = 1
 
@@ -505,6 +506,7 @@ end
 -- a kind of shadow to get the list of charts matching the lua filter and the c++ filter
 -- does not consider song search, but does consider tag filtering
 function WHEELDATA.GetChartsMatchingFilter(self, song)
+    if type(song) == "table" and song.rangeChart then return {song.rangeChart} end
     local charts = song:GetChartsMatchingFilter() -- FILTERMAN check
     local tags = TAGMAN:get_data().playerTags
     local t = {}
@@ -566,7 +568,13 @@ function WHEELDATA.GetPermaMirrorCharts(self, song, charts)
 end
 
 -- quickly empty the sorted lists
-function WHEELDATA.ResetSorts(self)
+function WHEELDATA.ResetSorts(self, rangeSkill)
+    if self.RangeSkill or rangeSkill then
+        -- Random history may hold Steps from the previous library/filter.
+        self.RandomSongList, self.RandomSongIndex = {}, 0
+        self.RandomFolderSongIndices, self.RandomFolderSongLists = {}, {}
+    end
+    self.RangeSkill = rangeSkill
     self.AllFilteredSongs = {}
     self.AllFolders = {}
     self.AllSongsByFolder = {}
@@ -1853,6 +1861,87 @@ local sortmodeImplementations = {
     }
 }
 
+-- Range folders contain one row per Steps, even for multiple charts of the
+-- same song in the same interval. Keep AllFilteredSongs song-based for search.
+local function buildMSDRanges(skill)
+    WHEELDATA:ResetSorts(skill)
+    local folders = WHEELDATA.AllSongsByFolder
+    local ranges = {}
+    for _, song in ipairs(WHEELDATA:GetAllSongsPassingFilter()) do
+        local charts = WHEELDATA:GetChartsMatchingFilter(song)
+        if #charts > 0 then
+            table.insert(WHEELDATA.AllFilteredSongs, song)
+        end
+        for i, chart in ipairs(charts) do
+            local msd = chart:GetMSD(1, skill)
+            local lower = math.floor(msd)
+            local name = ranges[lower]
+            if not name then
+                name = string.format("%02d.00 - %02d.99 MSD", lower, lower)
+                ranges[lower] = name
+                folders[name] = {}
+                table.insert(WHEELDATA.AllFolders, name)
+            end
+            table.insert(folders[name], {
+                song = song, rangeChart = chart, msd = msd, ordinal = i
+            })
+        end
+    end
+    table.sort(WHEELDATA.AllFolders, function(a, b)
+        return folders[a][1].msd < folders[b][1].msd
+    end)
+    for _, rows in pairs(folders) do
+        table.sort(rows, function(a, b)
+            if a.msd ~= b.msd then return a.msd < b.msd end
+            local at, bt = a.song:GetDisplayMainTitle(), b.song:GetDisplayMainTitle()
+            if at ~= bt then return at < bt end
+            local ad, bd = a.song:GetSongDir(), b.song:GetSongDir()
+            if ad ~= bd then return ad < bd end
+            return a.ordinal < b.ordinal
+        end)
+    end
+end
+
+-- Resolve a chart against the filtered rows, not the engine's first song
+-- for a key (the same file can be installed in multiple packs).
+function WHEELDATA.FindRangeRow(self, song, key, preferredGroup)
+    if not song and not key then return nil end
+    local dir = song and song:GetSongDir()
+    local fallback
+    for folderIndex, name in ipairs(self.AllFolders) do
+        for index, row in ipairs(self.AllSongsByFolder[name] or {}) do
+            if not key or row.rangeChart:GetChartKey() == key then
+                local sameSong = dir and row.song:GetSongDir() == dir
+                if sameSong or (key and not dir) then
+                    if not preferredGroup or name == preferredGroup then
+                        return row, name, folderIndex + index
+                    end
+                    fallback = fallback or {row, name, folderIndex + index}
+                end
+            end
+        end
+    end
+    if fallback then return fallback[1], fallback[2], fallback[3] end
+end
+
+-- Append to preserve the original sort IDs. Skill numbers follow GetMSD.
+local function addRangeSort(name, skill)
+    table.insert(sortmodes, name)
+    table.insert(sortmodeImplementations, {
+        function() buildMSDRanges(skill) end,
+        function(song)
+            local _, name = WHEELDATA:FindRangeRow(song)
+            return name
+        end,
+        function() return "" end,
+    })
+end
+
+addRangeSort("MSD Ranges", 1)
+for i, skill in ipairs({"Stream", "Jumpstream", "Handstream", "Stamina", "JackSpeed", "Chordjack", "Technical"}) do
+    addRangeSort(skill .. " MSD Ranges", i + 1)
+end
+
 -- get the value and string value of the current sort
 function WHEELDATA.GetCurrentSort(self)
     return self.CurrentSort, sortToString(self.CurrentSort)
@@ -2052,7 +2141,7 @@ function WHEELDATA.FindIndexOfSong(self, song, givenGroup)
 
     local songIndex = 0
     for i, s in ipairs(self.AllSongsByFolder[foldername]) do
-        if s:GetSongDir() == sdir then
+        if (self.RangeSkill and s.song or s):GetSongDir() == sdir then
             songIndex = i
             break
         end
@@ -2127,6 +2216,7 @@ local function getClearStatsForGroup(group)
     local maxlamp = "Grade_Tier01"
     local failed = false -- met the condition to have no grade lamp, but may have a Clear lamp
     for _, song in ipairs(group) do
+        if WHEELDATA.RangeSkill then song.grade = nil end
         local foundgrade = nil -- highest grade of at least rate 1.0
         local foundgradeUnder1 = nil -- highest grade under 1.0
         local highestrateclear = 0 -- highest rate for this song where player obtained C or better
@@ -2142,6 +2232,9 @@ local function getClearStatsForGroup(group)
                     for ____, s in ipairs(scoresatrate) do
                         out.totalScores = out.totalScores + 1
                         local grade = s:GetWifeGrade()
+                        if WHEELDATA.RangeSkill and (not song.grade or compareGrades(grade, song.grade)) then
+                            song.grade = grade
+                        end
                         local rate = s:GetMusicRate()
                         -- check if this grade is at least a C
                         local gradepasses = compareGrades(grade, "Grade_Tier16")

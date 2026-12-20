@@ -155,7 +155,12 @@ local t = Def.ActorFrame {
     end,
     SetCommand = function(self, params)
         if params.song then
-            thesteps = WHEELDATA:GetChartsMatchingFilter(params.song)
+            if WHEELDATA.RangeSkill then
+                thesteps = {params.steps or GAMESTATE:GetCurrentSteps()}
+                currentindex, displayindexoffset = 1, 0
+            else
+                thesteps = WHEELDATA:GetChartsMatchingFilter(params.song)
+            end
             self:visible(true)
         else
             thesteps = {}

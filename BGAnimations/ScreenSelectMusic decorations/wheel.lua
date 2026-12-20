@@ -516,13 +516,23 @@ local function groupBannerSetter(self, group, isCurrentItem)
 end
 
 -- updates all information for a song wheelitem
-local function songActorUpdater(songFrame, song, isCurrentItem)
-    songFrame.Title:settext(song:GetDisplayMainTitle())
+local function songActorUpdater(songFrame, song, isCurrentItem, row)
+    local title = song:GetDisplayMainTitle()
+    local grade, charts
+    if row then
+        -- Truncate at the upper boundary so 20.999 never reads 21.00 in 20.xx.
+        local value = math.min(row.msd, math.floor(row.msd) + 0.99)
+        title = string.format("%.2f [%s]  %s", value, getShortDifficulty(row.rangeChart:GetDifficulty()), title)
+        grade, charts = row.grade, {row.rangeChart}
+    else
+        grade = song:GetHighestGrade()
+    end
+    songFrame.Title:settext(title)
     songFrame.SubTitle:settext(song:GetDisplaySubTitle())
     songFrame.Artist:settext("~"..song:GetDisplayArtist())
-    songFrame.Grade:playcommand("SetGrade", {grade = song:GetHighestGrade()})
-    songFrame.Favorited:diffusealpha(#WHEELDATA:GetFavoritedCharts(song) > 0 and 1 or 0)
-    songFrame.Permamirror:diffusealpha(#WHEELDATA:GetPermaMirrorCharts(song) > 0 and 1 or 0)
+    songFrame.Grade:playcommand("SetGrade", {grade = grade})
+    songFrame.Favorited:diffusealpha(#WHEELDATA:GetFavoritedCharts(song, charts) > 0 and 1 or 0)
+    songFrame.Permamirror:diffusealpha(#WHEELDATA:GetPermaMirrorCharts(song, charts) > 0 and 1 or 0)
     songBannerSetter(songFrame.Banner, song, isCurrentItem)
 end
 
@@ -533,7 +543,7 @@ local function groupActorUpdater(groupFrame, packName, isCurrentItem)
     local clearstats = WHEELDATA:GetFolderClearStats(packName)
 
     groupFrame.Title:settext(packName)
-    groupFrame.GroupInfo:playcommand("SetInfo", {count = packCount, avg = packAverageDiff[1]})
+    groupFrame.GroupInfo:playcommand("SetInfo", {count = packCount, avg = packAverageDiff[WHEELDATA.RangeSkill or 1]})
     groupFrame.ClearStats:playcommand("SetInfo", {stats = clearstats})
     groupFrame.ScoreStats:playcommand("SetInfo", {stats = clearstats, count = packCount})
     groupBannerSetter(groupFrame.Banner, packName, isCurrentItem)
@@ -1030,7 +1040,7 @@ local function groupActorBuilder()
             end,
             UpdateTextCommand = function(self)
                 self:visible(not WHEELDATA:inSortModeMenu())
-                self:settextf("%d %s (%s %5.2f)", self.count, translations["NumberOfSongs"], translations["AverageMSDShort"], self.avg)
+                self:settextf("%d %s (%s %5.2f)", self.count, WHEELDATA.RangeSkill and "Charts" or translations["NumberOfSongs"], translations["AverageMSDShort"], self.avg)
             end,
             SetPositionCommand = function(self)
                 if getWheelPosition() then
@@ -1283,14 +1293,14 @@ t[#t+1] = Def.ActorFrame {
             }
             return f
         end,
-        frameUpdater = function(frame, songOrPack, offset, isCurrentItem)
+        frameUpdater = function(frame, songOrPack, offset, isCurrentItem, row)
             if songOrPack.GetAllSteps then
                 -- This is a song
                 local s = frame.s
                 s:visible(true)
                 local g = frame.g
                 g:visible(false)
-                songActorUpdater(s, songOrPack, isCurrentItem)
+                songActorUpdater(s, songOrPack, isCurrentItem, row)
             else
                 -- This is a group
                 local s = frame.s
@@ -1559,8 +1569,8 @@ t[#t+1] = Def.ActorFrame {
             end,
             SetCommand = function(self)
                 local files = WHEELDATA:GetFolderCount(openedGroup)
-                local avg = WHEELDATA:GetFolderAverageDifficulty(openedGroup)[1]
-                self:settextf("%d %s (%s: %5.2f)", files, translations["NumberOfSongs"], translations["AverageMSDLong"], avg)
+                local avg = WHEELDATA:GetFolderAverageDifficulty(openedGroup)[WHEELDATA.RangeSkill or 1]
+                self:settextf("%d %s (%s: %5.2f)", files, WHEELDATA.RangeSkill and "Charts" or translations["NumberOfSongs"], translations["AverageMSDLong"], avg)
             end
         }
     },
