@@ -4,6 +4,8 @@
 
 Ejecuta **DanScanner.exe** en la copia del tema que usa Etterna. El ejecutable de consola para Windows x64 inicia `Scan.cmd`, que llama al escáner con Node.js. Conserva la carpeta completa. Si el juego está en otra ubicación y el escáner solicita la caché, arrastra `Cache/cache.db` a la consola y pulsa Enter.
 
+La consola indica el nombre y número del pack actual. Una barra mide el progreso dentro del pack y otra muestra el total de la biblioteca. Ambas cuentan los charts procesados, incluidos los reutilizados, los duplicados y los que presentan errores. El tiempo transcurrido corresponde a la ejecución actual y el tiempo restante estima el final del escaneo completo.
+
 El primer cálculo puede tardar según la cantidad de charts y el procesador. **Ctrl+C** detiene la pasada. Los lotes completos se guardan y el índice anterior sigue disponible. Al abrir de nuevo el escáner se reutilizan los resultados válidos. Para actualizar los packs, deja que Etterna los indexe, cierra el juego, vuelve a escanear y abre Rebirth.
 
 La base de Etterna se abre en modo de solo lectura. La carpeta del escáner necesita permiso de escritura. Los archivos locales están excluidos de Git.

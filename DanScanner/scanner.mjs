@@ -1,3 +1,4 @@
+import { planPacks, dashboard, clock } from './progress.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
@@ -29,17 +30,11 @@ async function locateCache() {
     } finally { rl.close(); }
 }
 
-function duration(seconds) {
-    if (!Number.isFinite(seconds)) return '--';
-    const sec = Math.ceil(seconds);
-    return Math.floor(sec / 60) + 'm ' + String(sec % 60).padStart(2, '0') + 's';
-}
-
-export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, availableParallelism() - 1))) {
+export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, availableParallelism() - 1)), outputStream = process.stdout) {
     if (!existsSync(cachePath)) throw Error('No se encontró ' + cachePath);
     const src = new DatabaseSync(cachePath, { readOnly: true });
     const workers = [];
-    let db, stop = false;
+    let db, timer, stop = false;
     const cancel = () => { stop = true; };
     try {
         src.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN');
@@ -47,7 +42,9 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
         if (!['CHARTKEY', 'STEPSTYPE', 'SERIALIZEDNOTEDATA'].every(c => cols.includes(c))) {
             throw Error('Caché incompatible. Faltan columnas en steps. Actualiza la caché desde Etterna.');
         }
-        const total = src.prepare('SELECT count(*) n FROM steps WHERE ' + condition).get().n;
+        const t0 = performance.now();
+        const packs = planPacks(src, cols, condition);
+        const total = packs.reduce((sum, pack) => sum + pack.ids.length, 0);
         if (!total) throw Error('No hay charts dance-single en esta caché. Se conserva el índice anterior.');
         mkdirSync(dest, { recursive: true });
         const output = join(dest, 'mixed-rc.sqlite');
@@ -63,35 +60,33 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
         const mark = db.prepare('INSERT INTO library(chartkey,fingerprint) VALUES(?,?)');
         const collision = db.prepare('UPDATE library SET conflict=1 WHERE chartkey=?');
         const seen = new Map();
-        const t0 = Date.now();
+        const render = dashboard(outputStream);
+        let packIndex = 0, packStart = 0, rowIndex = 0;
         let lastPrint = 0, done = 0, calculated = 0, reused = 0, duplicates = 0, failed = 0, badKeys = 0;
         const messages = [];
         function progress(force = false) {
-            const now = Date.now();
-            if (!force && now - lastPrint < (process.stdout.isTTY ? 350 : 5000)) return;
+            const now = performance.now();
+            if (!force && now - lastPrint < (outputStream.isTTY ? 350 : 5000)) return;
             lastPrint = now;
-            const eta = done ? (now - t0) * (total - done) / (done * 1000) : Infinity;
-            const line = `${(100 * done / total).toFixed(1)}%  ${done}/${total}  |  nuevos ${calculated}  |  guardados ${reused}  |  errores ${failed}  |  resta ~${duration(eta)}`;
-            if (process.stdout.isTTY) {
-                process.stdout.clearLine(0);
-                process.stdout.cursorTo(0);
-                process.stdout.write(line);
-            } else console.log(line);
+            const pack = packs[packIndex];
+            render({ pack: pack.name, position: packIndex + 1, count: packs.length,
+                inPack: done - packStart, packTotal: pack.ids.length, done, total,
+                elapsed: (now - t0) / 1000, calculated, reused, failed });
         }
         process.on('SIGINT', cancel);
         console.log(`Charts 4K: ${total}. Ctrl+C detiene el escaneo y conserva el progreso.`);
         progress(true);
+        timer = setInterval(progress, 500);
         // A bounded batch keeps large collections out of memory. Each commit
         // is a checkpoint. The public index is replaced only after a full pass.
-        const rows = src.prepare('SELECT CHARTKEY AS ck, SERIALIZEDNOTEDATA AS notes FROM steps WHERE ' + condition).iterate();
-        db.exec('BEGIN IMMEDIATE');
+        const read = src.prepare('SELECT CHARTKEY AS ck, SERIALIZEDNOTEDATA AS notes FROM steps WHERE rowid=?');
         for (;;) {
+            db.exec('BEGIN IMMEDIATE');
             const jobs = [];
-            let eof = false;
-            for (let i = 0; i < 48; i++) {
-                const next = rows.next();
-                if (next.done) { eof = true; break; }
-                const { ck, notes } = next.value;
+            const ids = packs[packIndex].ids;
+            const end = Math.min(rowIndex + 48, ids.length);
+            while (rowIndex < end) {
+                const { ck, notes } = read.get(ids[rowIndex++]);
                 if (!ck || !keyPattern.test(ck)) { failed++; badKeys++; done++; continue; }
                 const fp = createHash('sha256').update(notes ?? '').digest('hex');
                 if (seen.has(ck)) {
@@ -124,12 +119,20 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
             }
             await Promise.all(workers.map(consume));
             db.exec('COMMIT');
-            progress();
-            if (eof || stop) break;
+            // Drain all workers before switching packs. Every counter includes
+            // cached hits, duplicates and invalid charts exactly once.
+            const finished = done - packStart === ids.length;
+            progress(finished || stop);
+            if (stop || (finished && packIndex + 1 === packs.length)) break;
+            if (finished) {
+                packIndex++;
+                packStart = done;
+                rowIndex = 0;
+                progress(true);
+            }
             await new Promise(resolve => setImmediate(resolve));
-            db.exec('BEGIN IMMEDIATE');
         }
-        progress(true);
+        clearInterval(timer);
         console.log('\nDuplicados idénticos: ' + duplicates + '. Claves inválidas: ' + badKeys + '.');
         for (const msg of messages) console.log(msg);
         if (stop) {
@@ -143,10 +146,11 @@ export async function scan(cachePath, dest, threads = Math.min(4, Math.max(1, av
         const lines = ['# Mixed RC 1x v1', ...records.map(r => r.chartkey + '\t' + r.dp100), ''];
         writeFileSync(target + '.tmp', lines.join('\n'));
         renameSync(target + '.tmp', target);
-        console.log(`${records.length} charts únicos en ${duration((Date.now() - t0) / 1000)}.\nÍndice: ${target}`);
+        console.log(`${records.length} charts únicos en ${clock((performance.now() - t0) / 1000)}.\nÍndice: ${target}`);
         if (failed) console.log('Los charts sin DP válido quedan en Unrated. Los errores de cálculo se guardan en mixed-rc.sqlite.');
         return { calculated, reused, failed, duplicates, exported: records.length };
     } finally {
+        clearInterval(timer);
         process.off('SIGINT', cancel);
         await Promise.all(workers.map(w => w.terminate()));
         db?.close();

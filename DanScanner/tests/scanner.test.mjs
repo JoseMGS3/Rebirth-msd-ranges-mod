@@ -64,3 +64,28 @@ test('read-only cache, duplicates, conflicts, incremental updates and atomic exp
         assert.equal(readFileSync(target, 'utf8'), '# Mixed RC 1x v1\nXB\t385\n');
     } finally { db.close(); }
 });
+
+test('pack transitions reset only the pack bar, even with interleaved rows and duplicates', async t => {
+    const folder = mkdtempSync(join(tmpdir(), 'packs-'));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const file = join(folder, 'cache.db');
+    const db = new DatabaseSync(file);
+    db.exec('CREATE TABLE songs(ID INTEGER PRIMARY KEY, DIR TEXT); CREATE TABLE steps(CHARTKEY TEXT, STEPSTYPE TEXT, SERIALIZEDNOTEDATA BLOB, SONGID INTEGER, STEPFILENAME TEXT)');
+    db.prepare('INSERT INTO songs VALUES(1,?)').run('/Songs/Pack Ñ/Song A/');
+    db.prepare('INSERT INTO songs VALUES(2,?)').run('D:\\Songs\\Pack B\\Song B\\');
+    const insert = db.prepare('INSERT INTO steps VALUES(?,?,?,?,?)');
+    insert.run('XA', 'dance-single', fixture(12), 1, null);
+    insert.run('XB', 'dance-single', fixture(24), 2, null);
+    insert.run('XA', 'dance-single', fixture(12), 1, null);
+    insert.run('XC', 'dance-double', fixture(12), 1, null);
+    insert.run('', 'dance-single', null, 3, '/AdditionalSongs/Pack C/Song C/chart.sm');
+    db.close();
+    const frames = [];
+    const run = () => scan(file, folder, 2, { write: text => frames.push(text) });
+    assert.equal((await run()).exported, 2);
+    assert.match(frames[0], /Pack 1\/3  Pack Ñ\nPack .*0\/2\nTotal .*0\/4/);
+    assert.ok(frames.some(f => /Pack 2\/3  Pack B\nPack .*0\/1\nTotal .*50\.0%  2\/4/.test(f)));
+    assert.match(frames.at(-1), /Pack 3\/3  Pack C\nPack .*100\.0%  1\/1\nTotal .*100\.0%  4\/4\nTranscurrido \d+:\d\d:\d\d/);
+    assert.equal((await run()).reused, 2);
+    assert.match(frames.at(-1), /Reutilizados 2   Errores 1/);
+});
