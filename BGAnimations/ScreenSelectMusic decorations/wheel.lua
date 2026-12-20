@@ -520,9 +520,7 @@ local function songActorUpdater(songFrame, song, isCurrentItem, row)
     local title = song:GetDisplayMainTitle()
     local grade, charts
     if row then
-        -- Truncate at the upper boundary so 20.999 never reads 21.00 in 20.xx.
-        local value = math.min(row.msd, math.floor(row.msd) + 0.99)
-        title = string.format("%.2f [%s]  %s", value, getShortDifficulty(row.rangeChart:GetDifficulty()), title)
+        title = string.format("%s / [%s] %s", song:GetGroupName(), getShortDifficulty(row.rangeChart:GetDifficulty()), title)
         grade, charts = row.grade, {row.rangeChart}
     else
         grade = song:GetHighestGrade()
