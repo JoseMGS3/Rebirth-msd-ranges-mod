@@ -7,6 +7,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'nod
 import { asRC, mixedRC, evaluate, version } from '../mixed-rc.mjs';
 import { scan } from '../scanner.mjs';
 
+// Fixtures for each of the supported Companella versions.
+const expected = {
+    '0.72.3': [194, 384],
+    '0.74.0': [194, 385],
+    '0.75.0': [213, 404],
+}[version];
+
 function fixture(r, measures = 64) {
     const bytes = Buffer.alloc(r * measures * 8);
     const stream = [1, 2, 4, 8, 2, 1, 8, 4, 3, 4, 2, 8, 1, 4, 2, 8];
@@ -28,8 +35,8 @@ test('NoteInfo masks preserve jump columns and emit only taps', () => {
 });
 
 test('Mixed RC uses the low-band ONNX route and high-band routing at 1x', async () => {
-    assert.equal(await mixedRC(fixture(12)), 213);
-    assert.equal(await mixedRC(fixture(16)), 404);
+    assert.equal(await mixedRC(fixture(12)), expected[0]);
+    assert.equal(await mixedRC(fixture(16)), expected[1]);
     assert.equal(await mixedRC(fixture(24)), 1061);
     assert.equal(await mixedRC(fixture(32)), 1470);
     assert.ok(Number.isInteger(await mixedRC(fixture(12, 252))));
@@ -52,7 +59,7 @@ test('read-only cache, duplicates, conflicts, incremental updates and atomic exp
     try {
         assert.deepEqual(await run(), { calculated: 2, reused: 0, duplicates: 1, failed: 1, exported: 2 });
         assert.deepEqual(readFileSync(file), snapshot);
-        assert.equal(readFileSync(target, 'utf8'), '# Mixed RC 1x v1\nXA\t213\nXB\t1061\n');
+        assert.equal(readFileSync(target, 'utf8'), `# Mixed RC 1x v1\nXA\t${expected[0]}\nXB\t1061\n`);
         db.exec("DELETE FROM steps WHERE CHARTKEY='XD'");
         assert.equal((await run()).reused, 2);
         db.prepare("UPDATE steps SET SERIALIZEDNOTEDATA=? WHERE CHARTKEY='XB'").run(fixture(16));
@@ -61,7 +68,7 @@ test('read-only cache, duplicates, conflicts, incremental updates and atomic exp
         assert.equal((await run()).exported, 1);
         db.exec('DELETE FROM steps');
         await assert.rejects(run(), /No hay charts/);
-        assert.equal(readFileSync(target, 'utf8'), '# Mixed RC 1x v1\nXB\t404\n');
+        assert.equal(readFileSync(target, 'utf8'), `# Mixed RC 1x v1\nXB\t${expected[1]}\n`);
     } finally { db.close(); }
 });
 
@@ -146,7 +153,7 @@ test('v1 migration, original file invalidation, fallback, recovery and provenanc
     rmSync(chart);
     assert.equal((await run()).calculated,1);
     assert.equal(row().origin,'cache');
-    assert.equal(row().dp100,404);
+    assert.equal(row().dp100,expected[1]);
     writeFileSync(chart, originalFixture('sm'));
     assert.equal((await run()).calculated,1);
     assert.equal(row().origin,'sm');
